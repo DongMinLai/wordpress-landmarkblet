@@ -27,11 +27,21 @@ function lm_catalog_has_only_tracking_parameters() {
  return true;
 }
 
+function lm_catalog_is_result_variant() {
+ return (is_shop() || is_product_taxonomy()) && lm_catalog_has_result_parameters();
+}
+
 add_filter('wp_robots', static function ($robots) {
- $catalog_variant = (is_shop() || is_product_taxonomy()) && lm_catalog_has_result_parameters();
- if (is_search() || $catalog_variant || is_cart() || is_checkout() || is_account_page()) {
+ if (is_search() || lm_catalog_is_result_variant() || is_cart() || is_checkout() || is_account_page()) {
   unset($robots['index']);
   $robots['noindex'] = true;
+ }
+ return $robots;
+});
+
+add_filter('rank_math/frontend/robots', static function ($robots) {
+ if (lm_catalog_is_result_variant()) {
+  $robots['index'] = 'noindex';
  }
  return $robots;
 });
@@ -48,8 +58,8 @@ add_filter('wp_sitemaps_posts_query_args', static function ($args, $post_type) {
  return $args;
 }, 10, 2);
 
-add_action('wp_head', static function () {
- if (is_404() || is_singular() || is_search() || (!is_shop() && !is_product_category()) || !lm_catalog_has_only_tracking_parameters()) return;
+function lm_catalog_archive_canonical() {
+ if (is_404() || is_singular() || is_search() || (!is_shop() && !is_product_category()) || !lm_catalog_has_only_tracking_parameters()) return '';
 
  $url = lm_catalog_base();
  $page = (int) get_query_var('paged');
@@ -60,8 +70,60 @@ add_action('wp_head', static function () {
    : add_query_arg('paged', $page, $url);
  }
 
+ return $url;
+}
+
+add_filter('rank_math/frontend/canonical', static function ($canonical) {
+ $archive_canonical = lm_catalog_archive_canonical();
+ return $archive_canonical !== '' ? $archive_canonical : $canonical;
+});
+
+add_action('wp_head', static function () {
+ $url = lm_catalog_archive_canonical();
+ if ($url === '') return;
+
+ $rank_math_head = function_exists('rank_math') ? rank_math()->head : null;
+ if ($rank_math_head && did_action('rank_math/head')
+     && false !== has_action('rank_math/head', array($rank_math_head, 'canonical'))) return;
+
  printf("<link rel=\"canonical\" href=\"%s\" />\n", esc_url($url));
 });
+function lm_catalog_full_grain_snippet() {
+ if (!is_product_category('full-grain-leather') || is_paged() || !lm_catalog_has_only_tracking_parameters()) return null;
+
+ return array(
+  'heading' => 'Wholesale Full-Grain Leather Belts',
+  'title' => 'Wholesale Full-Grain Leather Belts | Landmarkbelt',
+  'description' => 'Browse wholesale full-grain leather belts from U.S. inventory. Compare classic prong and ratchet styles, mix styles for your store, or ask about samples.',
+ );
+}
+
+add_filter('document_title_parts', static function ($parts) {
+ $snippet = lm_catalog_full_grain_snippet();
+ return $snippet ? array('title' => $snippet['title']) : $parts;
+});
+
+add_filter('rank_math/frontend/title', static function ($title) {
+ $snippet = lm_catalog_full_grain_snippet();
+ return $snippet ? $snippet['title'] : $title;
+});
+
+add_filter('rank_math/frontend/description', static function ($description) {
+ $snippet = lm_catalog_full_grain_snippet();
+ return $snippet ? $snippet['description'] : $description;
+});
+
+add_action('wp_head', static function () {
+ $snippet = lm_catalog_full_grain_snippet();
+ if (!$snippet) return;
+
+ $rank_math_head = function_exists('rank_math') ? rank_math()->head : null;
+ if ($rank_math_head && did_action('rank_math/head')
+     && false !== has_action('rank_math/head', array($rank_math_head, 'metadesc'))) return;
+
+ printf("<meta name=\"description\" content=\"%s\" />\n", esc_attr($snippet['description']));
+});
+
 function lm_catalog_reset_url(){return lm_catalog_global_search()?wc_get_page_permalink('shop'):lm_catalog_base();}
 function lm_catalog_url($base=null,$changes=array()){
  $params=array_merge(lm_catalog_params(),$changes);
@@ -97,9 +159,21 @@ add_action('wp_enqueue_scripts',static function(){if(!lm_catalog_page())return;w
 add_filter('template_include',static function($template){return lm_catalog_page()?__DIR__.'/woocommerce.php':$template;},1000);
 function lm_catalog_heading(){
  $title=lm_catalog_global_search()?'Search results':(is_product_taxonomy()?woocommerce_page_title(false):'Wholesale');$search_key=lm_catalog_global_search()?'s':'catalog_search';
- echo '<header class="lm-catalog-heading"><div><p class="lm-catalog-eyebrow">LandmarkUS</p><h1>'.esc_html($title).'</h1>';
- $scope=lm_catalog_scope();if($scope&&$scope->taxonomy==='product_cat'&&$scope->slug==='wholesale')echo '<p class="lm-catalog-intro">Belt orders start at 12 belts. Mix styles across your order.</p>';
- echo '<p class="lm-catalog-guide-link"><a href="'.esc_url(home_url('/wholesale-buying-guide/')).'">Buying guide &amp; FAQs</a></p>';
+ $snippet = lm_catalog_full_grain_snippet();
+ if ($snippet) $title = $snippet['heading'];
+ $brand = $snippet ? 'Landmarkbelt' : 'LandmarkUS';
+ echo '<header class="lm-catalog-heading"><div><p class="lm-catalog-eyebrow">'.esc_html($brand).'</p><h1>'.esc_html($title).'</h1>';
+ $scope = lm_catalog_scope();
+ if ($snippet) {
+  $prong_url = home_url('/product/full-grain-leather-single-prong-buckle-mens-belt-la2069n/');
+  $ratchet_url = home_url('/product/la2101/');
+  echo '<p class="lm-catalog-intro">Compare a <a href="'.esc_url($prong_url).'">classic prong belt (LA2069N)</a> with a <a href="'.esc_url($ratchet_url).'">ratchet belt (LA2101)</a> from U.S. inventory. Check each product page for colors and sizes, and mix styles across your wholesale order.</p>';
+ } elseif ($scope && $scope->taxonomy === 'product_cat' && $scope->slug === 'wholesale') {
+  echo '<p class="lm-catalog-intro">Belt orders start at 12 belts. Mix styles across your order.</p>';
+ }
+ echo '<p class="lm-catalog-guide-link"><a href="'.esc_url(home_url('/wholesale-buying-guide/')).'">Buying guide &amp; FAQs</a>';
+ if ($snippet) echo ' &middot; <a href="'.esc_url(home_url('/contact-us/#lm-name')).'">Ask about samples</a>';
+ echo '</p>';
  echo '</div><form class="lm-catalog-search" role="search" method="get" action="'.esc_url(lm_catalog_base()).'"><label for="lm-catalog-search">Find a product</label><div><input id="lm-catalog-search" type="search" name="'.esc_attr($search_key).'" maxlength="120" placeholder="SKU, color, style or size" value="'.esc_attr(lm_catalog_search()).'"><button type="submit">Search</button></div>';
  foreach(lm_catalog_params() as $key=>$value)if($key!==$search_key)echo '<input type="hidden" name="'.esc_attr($key).'" value="'.esc_attr($value).'">';echo '</form></header>';
 }

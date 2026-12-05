@@ -88,33 +88,42 @@ add_action('wp_head', static function () {
 
  printf("<link rel=\"canonical\" href=\"%s\" />\n", esc_url($url));
 });
-function lm_catalog_full_grain_snippet() {
- if (!is_product_category('full-grain-leather') || is_paged() || !lm_catalog_has_only_tracking_parameters()) return null;
+function lm_catalog_landing_snippet() {
+ if (!is_product_category() || is_paged() || !lm_catalog_has_only_tracking_parameters()) return null;
 
- return array(
-  'heading' => 'Wholesale Full-Grain Leather Belts',
-  'title' => 'Wholesale Full-Grain Leather Belts | Landmarkbelt',
-  'description' => 'Browse wholesale full-grain leather belts from U.S. inventory. Compare classic prong and ratchet styles, mix styles for your store, or ask about samples.',
+ $snippets = array(
+  'full-grain-leather' => array(
+   'heading' => 'Wholesale Full-Grain Leather Belts',
+   'title' => 'Wholesale Full-Grain Leather Belts | Landmarkbelt',
+   'description' => 'Browse wholesale full-grain leather belts from U.S. inventory. Compare classic prong and ratchet styles, mix styles for your store, or ask about samples.',
+  ),
+  'ratchet-belts-mens-belts-wholesale' => array(
+   'heading' => 'Wholesale Ratchet Belts',
+   'title' => 'Wholesale Ratchet Belts for Retailers | Landmarkbelt',
+   'description' => 'Browse wholesale ratchet belts from U.S. inventory. Compare dress and embossed styles, check colors and sizes, and ask about samples for your store.',
+   'intro' => 'Compare dress and embossed ratchet belts from U.S. inventory. Check colors, sizes, and buckle details on each product page before building your assortment.',
+  ),
  );
+ return $snippets[get_queried_object()->slug] ?? null;
 }
 
 add_filter('document_title_parts', static function ($parts) {
- $snippet = lm_catalog_full_grain_snippet();
+ $snippet = lm_catalog_landing_snippet();
  return $snippet ? array('title' => $snippet['title']) : $parts;
 });
 
 add_filter('rank_math/frontend/title', static function ($title) {
- $snippet = lm_catalog_full_grain_snippet();
+ $snippet = lm_catalog_landing_snippet();
  return $snippet ? $snippet['title'] : $title;
 });
 
 add_filter('rank_math/frontend/description', static function ($description) {
- $snippet = lm_catalog_full_grain_snippet();
+ $snippet = lm_catalog_landing_snippet();
  return $snippet ? $snippet['description'] : $description;
 });
 
 add_action('wp_head', static function () {
- $snippet = lm_catalog_full_grain_snippet();
+ $snippet = lm_catalog_landing_snippet();
  if (!$snippet) return;
 
  $rank_math_head = function_exists('rank_math') ? rank_math()->head : null;
@@ -159,12 +168,14 @@ add_action('wp_enqueue_scripts',static function(){if(!lm_catalog_page())return;w
 add_filter('template_include',static function($template){return lm_catalog_page()?__DIR__.'/woocommerce.php':$template;},1000);
 function lm_catalog_heading(){
  $title=lm_catalog_global_search()?'Search results':(is_product_taxonomy()?woocommerce_page_title(false):'Wholesale');$search_key=lm_catalog_global_search()?'s':'catalog_search';
- $snippet = lm_catalog_full_grain_snippet();
+ $snippet = lm_catalog_landing_snippet();
  if ($snippet) $title = $snippet['heading'];
  $brand = $snippet ? 'Landmarkbelt' : 'LandmarkUS';
  echo '<header class="lm-catalog-heading"><div><p class="lm-catalog-eyebrow">'.esc_html($brand).'</p><h1>'.esc_html($title).'</h1>';
  $scope = lm_catalog_scope();
- if ($snippet) {
+ if (isset($snippet['intro'])) {
+  echo '<p class="lm-catalog-intro">'.esc_html($snippet['intro']).'</p>';
+ } elseif ($snippet) {
   $prong_url = home_url('/product/full-grain-leather-single-prong-buckle-mens-belt-la2069n/');
   $ratchet_url = home_url('/product/la2101/');
   echo '<p class="lm-catalog-intro">Compare a <a href="'.esc_url($prong_url).'">classic prong belt (LA2069N)</a> with a <a href="'.esc_url($ratchet_url).'">ratchet belt (LA2101)</a> from U.S. inventory. Check each product page for colors and sizes, and mix styles across your wholesale order.</p>';

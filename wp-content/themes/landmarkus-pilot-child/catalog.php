@@ -90,7 +90,7 @@ add_action('wp_head', static function () {
 });
 function lm_catalog_has_editable_copy($term) {
  return $term instanceof WP_Term && $term->taxonomy === 'product_cat'
-  && $term->slug === 'dress-belts-mens-belts-wholesale';
+  && in_array($term->slug, array('dress-belts-mens-belts-wholesale', 'vintage-belts'), true);
 }
 
 add_action('init', static function () {

@@ -88,8 +88,80 @@ add_action('wp_head', static function () {
 
  printf("<link rel=\"canonical\" href=\"%s\" />\n", esc_url($url));
 });
+function lm_catalog_has_editable_copy($term) {
+ return $term instanceof WP_Term && $term->taxonomy === 'product_cat'
+  && $term->slug === 'dress-belts-mens-belts-wholesale';
+}
+
+add_action('init', static function () {
+ register_term_meta('product_cat', 'landmark_catalog_heading', array(
+  'type' => 'string',
+  'single' => true,
+  'show_in_rest' => true,
+  'sanitize_callback' => 'sanitize_text_field',
+  'auth_callback' => static function ($allowed, $key, $term_id, $user_id) {
+   return lm_catalog_has_editable_copy(get_term($term_id, 'product_cat'))
+    && user_can($user_id, 'edit_term', $term_id);
+  },
+ ));
+});
+
+add_action('product_cat_edit_form_fields', static function ($term) {
+ if (!lm_catalog_has_editable_copy($term)) return;
+
+ $heading = get_term_meta($term->term_id, 'landmark_catalog_heading', true);
+ echo '<tr class="form-field"><th scope="row"><label for="landmark_catalog_heading">Page heading</label></th><td>';
+ printf(
+  '<input type="text" name="landmark_catalog_heading" id="landmark_catalog_heading" value="%s" placeholder="%s" />',
+  esc_attr($heading), esc_attr($term->name)
+ );
+ wp_nonce_field('landmark_catalog_heading_' . $term->term_id, 'landmark_catalog_heading_nonce', false);
+ echo '</td></tr>';
+});
+
+add_action('edited_product_cat', static function ($term_id) {
+ $nonce = $_POST['landmark_catalog_heading_nonce'] ?? null;
+ $heading = $_POST['landmark_catalog_heading'] ?? null;
+ if (!is_string($nonce) || !is_string($heading) || !current_user_can('edit_term', $term_id)
+  || !wp_verify_nonce(sanitize_text_field(wp_unslash($nonce)), 'landmark_catalog_heading_' . $term_id)
+  || !lm_catalog_has_editable_copy(get_term($term_id, 'product_cat'))) return;
+
+ $heading = sanitize_text_field(wp_unslash($heading));
+ if ($heading === '') {
+  delete_term_meta($term_id, 'landmark_catalog_heading');
+ } else {
+  update_term_meta($term_id, 'landmark_catalog_heading', $heading);
+ }
+});
+
+add_filter('woocommerce_taxonomy_archive_description_raw', static function ($description, $term) {
+ return lm_catalog_has_editable_copy($term) ? '' : $description;
+}, 10, 2);
+
+function lm_catalog_is_landing_request() {
+ return is_product_category() && !is_paged() && lm_catalog_has_only_tracking_parameters();
+}
+
+// Keep category summaries scoped to the landing page in social previews.
+add_action('wp', static function () {
+ if (!lm_catalog_has_editable_copy(get_queried_object()) || lm_catalog_is_landing_request()) return;
+
+ add_filter('rank_math/opengraph/facebook/og_description', '__return_empty_string');
+ add_filter('rank_math/opengraph/twitter/twitter_description', '__return_empty_string');
+});
+
 function lm_catalog_landing_snippet() {
- if (!is_product_category() || is_paged() || !lm_catalog_has_only_tracking_parameters()) return null;
+ if (!lm_catalog_is_landing_request()) return null;
+
+ $term = get_queried_object();
+ if (lm_catalog_has_editable_copy($term)) {
+  return array(
+   'heading' => get_term_meta($term->term_id, 'landmark_catalog_heading', true) ?: $term->name,
+   'title' => trim((string) get_term_meta($term->term_id, 'rank_math_title', true)),
+   'description' => trim((string) get_term_meta($term->term_id, 'rank_math_description', true)),
+   'term_intro' => $term->description,
+  );
+ }
 
  $snippets = array(
   'full-grain-leather' => array(
@@ -104,27 +176,39 @@ function lm_catalog_landing_snippet() {
    'intro' => 'Compare dress and embossed ratchet belts from U.S. inventory. Check colors, sizes, and buckle details on each product page before building your assortment.',
   ),
  );
- return $snippets[get_queried_object()->slug] ?? null;
+ return $snippets[$term->slug] ?? null;
 }
 
 add_filter('document_title_parts', static function ($parts) {
  $snippet = lm_catalog_landing_snippet();
- return $snippet ? array('title' => $snippet['title']) : $parts;
+ return !empty($snippet['title']) ? array('title' => $snippet['title']) : $parts;
 });
 
 add_filter('rank_math/frontend/title', static function ($title) {
+ $term = get_queried_object();
+ if (lm_catalog_has_editable_copy($term)) {
+  // Leave the first-page title to the native Rank Math term editor.
+  return lm_catalog_is_landing_request()
+   ? $title
+   : \RankMath\Paper\Paper::get_from_options('tax_product_cat_title', $term);
+ }
+
  $snippet = lm_catalog_landing_snippet();
  return $snippet ? $snippet['title'] : $title;
 });
 
 add_filter('rank_math/frontend/description', static function ($description) {
+ if (lm_catalog_has_editable_copy(get_queried_object())) {
+  return lm_catalog_is_landing_request() ? $description : '';
+ }
+
  $snippet = lm_catalog_landing_snippet();
  return $snippet ? $snippet['description'] : $description;
 });
 
 add_action('wp_head', static function () {
  $snippet = lm_catalog_landing_snippet();
- if (!$snippet) return;
+ if (!$snippet || $snippet['description'] === '') return;
 
  $rank_math_head = function_exists('rank_math') ? rank_math()->head : null;
  if ($rank_math_head && did_action('rank_math/head')
@@ -173,7 +257,10 @@ function lm_catalog_heading(){
  $brand = $snippet ? 'Landmarkbelt' : 'LandmarkUS';
  echo '<header class="lm-catalog-heading"><div><p class="lm-catalog-eyebrow">'.esc_html($brand).'</p><h1>'.esc_html($title).'</h1>';
  $scope = lm_catalog_scope();
- if (isset($snippet['intro'])) {
+ if (isset($snippet['term_intro'])) {
+  $intro = wp_kses_post(wpautop($snippet['term_intro']));
+  if (trim($intro) !== '') echo '<div class="lm-catalog-intro">'.$intro.'</div>';
+ } elseif (isset($snippet['intro'])) {
   echo '<p class="lm-catalog-intro">'.esc_html($snippet['intro']).'</p>';
  } elseif ($snippet) {
   $prong_url = home_url('/product/full-grain-leather-single-prong-buckle-mens-belt-la2069n/');
